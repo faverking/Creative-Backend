@@ -35,50 +35,68 @@ function compareFile(source, file) {
     file, route: modelRoute(agent) };
 }
 
-// Inspect directory entries and this project's known config paths. Do not read unrelated .env files.
+// Look for project markers only. Open .env files only after identifying AgentBench.
 function locateAgentBench() {
   const home = require('node:os').homedir();
-  const parents = new Set(['/', '/root', home, '/www', '/www/apps', '/www/env', '/www/wwwroot', '/opt', '/srv']);
-  const collectionName = /^(?:apps|code|codes|data|deploy|projects|repos|services|workspace|workspaces|wwwroot)$/i;
-  const projectName = /^(?:agent[-_.]?bench|community[-_.]?(?:agent|backend))(?:[-_.](?:api|backend|prod|deploy))?$/i;
+  const roots = new Set(['/', '/root', home, '/www', '/www/apps', '/www/env', '/www/wwwroot', '/opt', '/srv', '/data']);
+  const parents = new Map([...roots].map(dir => [dir, dir === '/' ? 0 : 2]));
+  const projectName = /^(?:agent[-_. ]?bench|community[-_. ]?(?:agent|backend))(?:[-_. ](?:api|backend|prod|deploy))?$/i;
+  const collection = /^(?:apps|code|codes|data|deploy|projects|repos|services|workspace|workspaces|wwwroot)$/i;
+  const skip = /^(?:\.|node_modules$|releases$|logs?$|backups?$|uploads?$|media$|cache$|docker$|containerd$|mongodb$|postgres$|mysql$|redis$)/i;
+  const layout = /^(?:apps|backend|current|data|deploy|env|home|opt|root|shared|srv|www|wwwroot|\.env|\.env\.production|package\.json|(?:docker-)?compose\.ya?ml)$/i;
   const projects = new Set();
-  const relatedDirectories = new Set();
+  const relatedEntries = new Set();
   const files = new Set();
   const directoryAccess = {};
-  for (const parent of parents) {
+  const layoutEntries = {};
+  const maxDirectories = 400;
+  let inspected = 0;
+
+  function hasPackage(dir, names) {
+    const manifest = path.join(dir, 'package.json');
+    try {
+      const stat = fs.statSync(manifest);
+      return stat.isFile() && !(stat.size > 256 * 1024) && names.includes(JSON.parse(fs.readFileSync(manifest, 'utf8')).name);
+    } catch { return false; }
+  }
+
+  for (const [parent, depth] of parents) {
+    if (inspected >= maxDirectories) break;
+    inspected++;
     let entries;
     try { entries = fs.readdirSync(parent, { withFileTypes: true }); }
     catch (error) {
-      directoryAccess[parent] = error.code === 'EACCES' ? 'denied' : error.code === 'ENOENT' ? 'absent' : 'unavailable';
+      if (roots.has(parent)) directoryAccess[parent] = error.code === 'EACCES' ? 'denied' : error.code === 'ENOENT' ? 'absent' : 'unavailable';
       continue;
     }
-    directoryAccess[parent] = 'readable';
+    if (roots.has(parent)) {
+      directoryAccess[parent] = 'readable';
+      layoutEntries[parent] = entries.map(entry => entry.name).filter(name => layout.test(name)).sort();
+    }
     for (const entry of entries) {
       const dir = path.join(parent, entry.name);
+      if (/^[\w .-]{1,64}$/.test(entry.name) && /agent[-_. ]?bench|community[-_. ]?(?:backend|agent)/i.test(entry.name)) relatedEntries.add(dir);
       if (entry.isFile() && /^(?:agent[-_.]?bench\.env|\.env\.agent[-_.]?bench)$/i.test(entry.name)) {
         files.add(dir);
         continue;
       }
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      if (collectionName.test(entry.name) && ['/', '/root', home].includes(parent)) parents.add(dir);
-      if (/^[\w .-]{1,64}$/.test(entry.name) && /agent|bench|community/i.test(entry.name)) relatedDirectories.add(dir);
-      // Some checkouts have a custom directory name. Verify the backend package before reading its config.
-      if (!projectName.test(entry.name)) {
-        if (entry.name.startsWith('.') || !/^[\w .-]{1,64}$/.test(entry.name)) continue;
-        const manifest = path.join(dir, 'apps/community-backend/package.json');
-        if (!fs.existsSync(manifest)) continue;
-        try { if (JSON.parse(fs.readFileSync(manifest, 'utf8')).name !== '@community/backend') continue; }
-        catch { continue; }
+      if ((!entry.isDirectory() && !entry.isSymbolicLink()) || skip.test(entry.name)) continue;
+      if (parent === '/' && collection.test(entry.name) && !parents.has(dir)) parents.set(dir, 2);
+      if (depth && (entry.isDirectory() || entry.name === 'current') && !parents.has(dir) && parents.size < maxDirectories) {
+        parents.set(dir, depth - 1);
       }
+      if (!projectName.test(entry.name) && !hasPackage(dir, ['community-agent', '@community/backend']) &&
+          !hasPackage(path.join(dir, 'apps/community-backend'), ['@community/backend'])) continue;
       projects.add(dir);
-      for (const suffix of ['apps/community-backend/.env', '.env']) {
+      for (const suffix of ['apps/community-backend/.env', 'apps/community-backend/.env.production', '.env', '.env.production', 'shared/.env']) {
         const file = path.join(dir, suffix);
         try { if (fs.statSync(file).isFile()) files.add(fs.realpathSync(file)); }
         catch (error) { if (error.code === 'EACCES') directoryAccess[dir] = 'denied'; }
       }
     }
   }
-  return { directoryAccess, relatedDirectories: [...relatedDirectories], projects: [...projects], files: [...files] };
+  return { directoryAccess, layoutEntries, relatedEntries: [...relatedEntries], projects: [...projects], files: [...files],
+    inspected, atLimit: parents.size >= maxDirectories };
 }
 
 function compareAgentBench(source, file) {
@@ -93,7 +111,8 @@ function compareAgentBench(source, file) {
     const { files } = directories;
     if (files.length === 1) return compareFile(source, files[0]);
     if (files.length > 1) return { source: 'multiple-env-files', candidates: files.map(file => compareFile(source, file)) };
-    return { source: containers.status === 0 ? 'no-api-container' : 'docker-unavailable', candidateFiles: files.length };
+    const docker = containers.error?.code === 'ENOENT' ? 'cli-absent' : containers.status === 0 ? 'available' : 'unavailable';
+    return { source: containers.status === 0 ? 'no-api-container' : 'docker-unavailable', docker, candidateFiles: files.length };
   }
   if (ids.length > 1) return { source: 'multiple-api-containers' };
 
