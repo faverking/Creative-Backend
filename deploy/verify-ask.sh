@@ -15,9 +15,70 @@ const report = (name, data) => console.log(name, JSON.stringify(data));
 const fields = ['OPENAI_API_KEY', 'OPENAI_QA_MODEL'];
 const value = (env, name) => (env[name] || '').trim();
 
+function modelRoute(env) {
+  const base = (env.OPENAI_BASE_URL || env.OPENAI_API_BASE || '').trim();
+  let endpoint = 'default';
+  if (base) {
+    try { endpoint = new URL(base).origin === 'https://api.openai.com' ? 'official' : 'custom'; }
+    catch { endpoint = 'invalid'; }
+  }
+  const proxyConfigured = ['https_proxy', 'http_proxy', 'all_proxy'].some(name =>
+    Boolean((env[name] || env[name.toUpperCase()] || '').trim()));
+  return { endpoint, proxyConfigured };
+}
+
 function compareFile(source, file) {
-  const agent = readEnv(file);
-  return compare('env-file', fields.map(name => value(source, name)), fields.map(name => value(agent, name)));
+  let agent;
+  try { agent = readEnv(file); }
+  catch { return { source: 'env-file', file, status: 'unreadable' }; }
+  return { ...compare('env-file', fields.map(name => value(source, name)), fields.map(name => value(agent, name))),
+    file, route: modelRoute(agent) };
+}
+
+// Inspect directory entries and this project's known config paths. Do not read unrelated .env files.
+function locateAgentBench() {
+  const home = require('node:os').homedir();
+  const parents = new Set(['/', '/root', home, '/www', '/www/apps', '/www/env', '/www/wwwroot', '/opt', '/srv']);
+  const collectionName = /^(?:apps|code|codes|data|deploy|projects|repos|services|workspace|workspaces|wwwroot)$/i;
+  const projectName = /^(?:agent[-_.]?bench|community[-_.]?(?:agent|backend))(?:[-_.](?:api|backend|prod|deploy))?$/i;
+  const projects = new Set();
+  const relatedDirectories = new Set();
+  const files = new Set();
+  const directoryAccess = {};
+  for (const parent of parents) {
+    let entries;
+    try { entries = fs.readdirSync(parent, { withFileTypes: true }); }
+    catch (error) {
+      directoryAccess[parent] = error.code === 'EACCES' ? 'denied' : error.code === 'ENOENT' ? 'absent' : 'unavailable';
+      continue;
+    }
+    directoryAccess[parent] = 'readable';
+    for (const entry of entries) {
+      const dir = path.join(parent, entry.name);
+      if (entry.isFile() && /^(?:agent[-_.]?bench\.env|\.env\.agent[-_.]?bench)$/i.test(entry.name)) {
+        files.add(dir);
+        continue;
+      }
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      if (collectionName.test(entry.name) && ['/', '/root', home].includes(parent)) parents.add(dir);
+      if (/^[\w .-]{1,64}$/.test(entry.name) && /agent|bench|community/i.test(entry.name)) relatedDirectories.add(dir);
+      // Some checkouts have a custom directory name. Verify the backend package before reading its config.
+      if (!projectName.test(entry.name)) {
+        if (entry.name.startsWith('.') || !/^[\w .-]{1,64}$/.test(entry.name)) continue;
+        const manifest = path.join(dir, 'apps/community-backend/package.json');
+        if (!fs.existsSync(manifest)) continue;
+        try { if (JSON.parse(fs.readFileSync(manifest, 'utf8')).name !== '@community/backend') continue; }
+        catch { continue; }
+      }
+      projects.add(dir);
+      for (const suffix of ['apps/community-backend/.env', '.env']) {
+        const file = path.join(dir, suffix);
+        try { if (fs.statSync(file).isFile()) files.add(fs.realpathSync(file)); }
+        catch (error) { if (error.code === 'EACCES') directoryAccess[dir] = 'denied'; }
+      }
+    }
+  }
+  return { directoryAccess, relatedDirectories: [...relatedDirectories], projects: [...projects], files: [...files] };
 }
 
 function compareAgentBench(source, file) {
@@ -27,12 +88,11 @@ function compareAgentBench(source, file) {
     '--filter', 'label=com.docker.compose.service=api'], { encoding: 'utf8' });
   const ids = containers.status === 0 ? containers.stdout.trim().split(/\s+/).filter(Boolean) : [];
   if (!ids.length) {
-    const roots = ['/www/apps', '/opt', '/srv', '/www/wwwroot'];
-    const candidates = roots.flatMap(root => ['AgentBench', 'agentbench'].map(name =>
-      path.join(root, name, 'apps/community-backend/.env')));
-    candidates.push('/www/env/agentbench/.env');
-    const files = candidates.filter(file => fs.existsSync(file));
+    const directories = locateAgentBench();
+    report('agentbench_directories', directories);
+    const { files } = directories;
     if (files.length === 1) return compareFile(source, files[0]);
+    if (files.length > 1) return { source: 'multiple-env-files', candidates: files.map(file => compareFile(source, file)) };
     return { source: containers.status === 0 ? 'no-api-container' : 'docker-unavailable', candidateFiles: files.length };
   }
   if (ids.length > 1) return { source: 'multiple-api-containers' };
@@ -43,14 +103,16 @@ function compareAgentBench(source, file) {
   const probe = [
     'const {createHmac} = require("node:crypto");',
     'const [salt, ...names] = process.argv.slice(1);',
-    'console.log(JSON.stringify(names.map(name => {',
+    'const digests = names.map(name => {',
     '  const text = (process.env[name] || "").trim();',
     '  return text ? createHmac("sha256", salt).update(text).digest("hex") : "";',
-    '})));',
+    '});',
+    'console.log(JSON.stringify({ digests, route: (' + modelRoute.toString() + ')(process.env) }));',
   ].join('\n');
   const child = spawnSync('docker', ['exec', ids[0], 'node', '-e', probe, nonce, ...fields], { encoding: 'utf8' });
   if (child.status !== 0) return { source: 'api-container-unreadable' };
-  return compare('community-agent/api', fields.map(name => digest(value(source, name))), JSON.parse(child.stdout));
+  const { digests, route } = JSON.parse(child.stdout);
+  return { ...compare('community-agent/api', fields.map(name => digest(value(source, name))), digests), route };
 }
 
 function compare(label, left, right) {
@@ -61,9 +123,8 @@ function compare(label, left, right) {
   return result;
 }
 
-function checkOpenAITransport() {
+function checkTransport(host) {
   return new Promise(resolve => {
-    const host = 'api.openai.com';
     const state = { dnsResolved: false, tcpConnected: false, tlsVerified: false };
     const socket = require('node:tls').connect({ host, port: 443, servername: host });
     const timer = setTimeout(finish, 5000);
@@ -109,7 +170,7 @@ async function probeMissingModel(key) {
     const codes = ['ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'ECONNRESET', 'UND_ERR_CONNECT_TIMEOUT'];
     report('openai_model_probe', { model, http: response?.status || null, validJson: false,
       error: codes.includes(cause) ? cause : error.name === 'TimeoutError' ? 'timeout' : 'unreachable' });
-    if (!response) report('openai_transport_probe', await checkOpenAITransport());
+    if (!response) report('openai_transport_probe', await checkTransport('api.openai.com'));
   }
 }
 
@@ -137,6 +198,13 @@ async function main() {
     askEnabled: config.ASK_ENABLED, modelConcurrency: config.ASK_MODEL_CONCURRENCY,
   });
   report('agentbench_compare', compareAgentBench(source, process.argv[2]));
+  if (process.env.ASK_CONFIG_ONLY === '1') {
+    report('backend_model_route', modelRoute(release));
+    await Promise.all(['api.openai.com', 'www.aliyun.com'].map(async host => {
+      report('https_transport', { host, ...await checkTransport(host) });
+    }));
+    return;
+  }
   if (!config.ASK_ENABLED) return;
 
   const traceId = 'ask-check-' + randomUUID();

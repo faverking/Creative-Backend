@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   deploy:
+    if: ${{ !contains(github.event.head_commit.message, '[check-ask-config]') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -163,12 +164,23 @@ jobs:
 
             echo "Backend deployed: $APP_NAME $RELEASE_ID"
 
+  verify-ask:
+    needs: deploy
+    if: >-
+      !cancelled() &&
+      ((needs.deploy.result == 'skipped' && contains(github.event.head_commit.message, '[check-ask-config]')) ||
+       (needs.deploy.result == 'success' && contains(github.event.head_commit.message, '[verify-ask]')))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
       - name: Verify production visitor Q&A over SSH
-        if: contains(github.event.head_commit.message, '[verify-ask]')
         uses: appleboy/ssh-action@v1.2.5
+        env:
+          ASK_CONFIG_ONLY: ${{ contains(github.event.head_commit.message, '[check-ask-config]') && '1' || '0' }}
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           port: ${{ secrets.SERVER_PORT }}
           key: ${{ secrets.SERVER_SSH_KEY }}
+          envs: ASK_CONFIG_ONLY
           script_path: deploy/verify-ask.sh
