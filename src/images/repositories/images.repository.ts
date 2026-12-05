@@ -10,8 +10,8 @@ export class ImagesRepository {
     private readonly imagePackageModel: Model<ImagePackageDocument>,
   ) {}
 
-  create(payload: Partial<ImagePackage>): Promise<ImagePackageDocument> {
-    return this.imagePackageModel.create(payload);
+  create(payload: Partial<ImagePackage>, session?: ClientSession): Promise<ImagePackageDocument> {
+    return new this.imagePackageModel(payload).save({ session });
   }
 
   async list(
@@ -41,8 +41,8 @@ export class ImagesRepository {
     return this.imagePackageModel.findOneAndUpdate(filter, { $inc: { view_count: 1 } }, { new: true }).exec();
   }
 
-  updateById(id: string, payload: Partial<ImagePackage>): Promise<ImagePackageDocument | null> {
-    return this.imagePackageModel.findByIdAndUpdate(id, payload, { new: true }).exec();
+  updateById(id: string, payload: Partial<ImagePackage>, session?: ClientSession): Promise<ImagePackageDocument | null> {
+    return this.imagePackageModel.findByIdAndUpdate(id, payload, { new: true, session }).exec();
   }
 
   async deleteById(id: string, session?: ClientSession): Promise<void> {

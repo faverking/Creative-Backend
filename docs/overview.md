@@ -13,7 +13,7 @@ MonoNest 是基于 `NestJS + MongoDB + JWT/OAuth` 的内容平台后端，服务
 - 框架：NestJS 11
 - 数据库：MongoDB + Mongoose
 - 可选基础设施：Redis
-- 进程管理：PM2
+- 进程管理：PM2，API 与单并发检索索引 Worker 同包运行
 - API 前缀默认：`/api/v1`
 - 健康检查：`GET /api/v1/health`
 
@@ -44,7 +44,7 @@ dist/                 构建产物
 - `history`：浏览历史
 - `featured-contents`：精选配置
 - `home`：首页聚合
-- `search`：搜索、精选、相关推荐
+- `search`：搜索、精选、相关推荐、基于公开原文的流式问答及其 Mongo 段落索引
 
 后台与辅助：
 
@@ -110,6 +110,7 @@ ConfigModule.forRoot
 - `deps:prod:check`
 - `db:indexes:sync`
 - `db:search-terms:backfill`
+- `db:ask-index:backfill`、`search:index:worker`（构建后运行）
 
 部署：
 

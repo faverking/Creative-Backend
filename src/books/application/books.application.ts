@@ -1,4 +1,5 @@
-﻿import {
+﻿import { AskIndexQueue } from '../../search/ask/ask-index-queue';
+import {
   BadRequestException,
   ForbiddenException,
   Injectable,
@@ -66,6 +67,7 @@ export class BooksApplicationService {
     private readonly contentOperationLockService: ContentOperationLockService,
     private readonly favoritesService: FavoritesService,
     private readonly workspaceRelationCleanupService: WorkspaceRelationCleanupService,
+    private readonly askIndex: AskIndexQueue,
   ) {}
 
   async createBook(dto: CreateBookDto, operatorId: string, traceId?: string): Promise<unknown> {
@@ -81,17 +83,19 @@ export class BooksApplicationService {
       cover: coverMediaId,
     });
     const chapterList = dto.chapterList ?? [];
-    const created = await this.booksRepository.createBookDetail({
-      ...payload,
-      search_terms: buildKeywordSearchTerms(dto.name, dto.desc),
-      user_id: new Types.ObjectId(operatorId),
-      view_count: 0,
-      reply_count: 0,
-      total: this.booksDomainService.getChapterTotal(chapterList),
-      favor_count: 0,
-      review_status: ReviewStatus.APPROVED,
-      visibility: Visibility.PUBLIC,
-    });
+    const created = await this.askIndex.write(TargetType.BOOK, (session) =>
+      this.booksRepository.createBookDetail({
+        ...payload,
+        search_terms: buildKeywordSearchTerms(dto.name, dto.desc),
+        user_id: new Types.ObjectId(operatorId),
+        view_count: 0,
+        reply_count: 0,
+        total: this.booksDomainService.getChapterTotal(chapterList),
+        favor_count: 0,
+        review_status: ReviewStatus.APPROVED,
+        visibility: Visibility.PUBLIC,
+      }, session),
+    );
 
     if (Array.isArray(dto.chapterList)) {
       await this.booksRepository.upsertChapter(
@@ -288,7 +292,9 @@ export class BooksApplicationService {
           typeof dto.desc === 'string' ? dto.desc : detail.desc,
         );
 
-        const updated = await this.booksRepository.updateBookDetailById(bookId, payload);
+        const updated = await this.askIndex.write(TargetType.BOOK, (session) =>
+          this.booksRepository.updateBookDetailById(bookId, payload, session),
+        );
         if (!updated) {
           throw new NotFoundException('Book not found');
         }

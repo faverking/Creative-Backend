@@ -59,6 +59,8 @@ pnpm deps:prod:check
 
 `deps:prod:check` 会扫描 `dist/src/**/*.js` 中的 runtime require。
 
+构建也生成同一发布包中的 `dist/src/search-index-worker.js`。构建后可运行 `pnpm search:index:worker`。
+
 ## 数据脚本
 
 同步索引：

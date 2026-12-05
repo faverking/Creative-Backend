@@ -40,7 +40,7 @@
 
 - 核心内容：`articles` 情报、`topics` 游戏、`books` 书库、`images` 图包。
 - 内容配套：`comments` 评论与回复、`favorites` 收藏关系、`drafts` 草稿、`notification` 消息通知、`history` 浏览历史、`featured-contents` 精选配置。
-- 聚合与发现：`home` 首页聚合、`search` 搜索/精选/相关推荐。
+- 聚合与发现：`home` 首页聚合、`search` 搜索/精选/相关推荐、访客问答与异步段落索引。
 - 后台与辅助：`admin` 内容治理与汇总、`media` 上传预览下载 ZIP、`report` 预留报表域。
 - 用户与认证：`auth` 登录/刷新/OAuth/授权，`users` 用户资料与业务统计。
 - 横切与基础设施：`common` 守卫/装饰器/拦截器/常量/工具，`config` 环境配置与校验，`infra` Mongo/Redis/logger/storage/audit/mail/metrics，`interactions` 收藏/评论计数与关系校验。
@@ -125,7 +125,7 @@
 - 发布包固定包含 `dist`、`package.json`、`pnpm-lock.yaml`、`ecosystem.config.cjs`。
 - 服务器目录：`/www/apps/backend/releases/<git-sha>`，`/www/apps/backend/current`，`/www/apps/backend/shared`，`/www/env/backend/.env`。
 - 生产默认 `MONGO_REQUIRE_TRANSACTIONS=true`；MongoDB 必须是 replica set 或 mongos，standalone 不满足强一致链路事务要求。
-- PM2 固定事实：应用名 `mononest-api`，入口 `dist/src/main.js`，`fork` 单进程，`max_memory_restart=512M`。
+- PM2 运行 `mononest-api`（`dist/src/main.js`）和 `mononest-search-index`（`dist/src/search-index-worker.js`），各一个 fork 进程，内存重启上限各 512M。
 - 运行时代码引用的包必须在 `dependencies`，不能只放 `devDependencies`。
 
 ## 文档同步规则

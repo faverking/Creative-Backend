@@ -26,6 +26,7 @@ pnpm install
 | E2E 测试 | `pnpm test:e2e` |
 | 生产依赖检查 | `pnpm build && pnpm deps:prod:check` |
 | 同步 Mongo 索引 | `pnpm db:indexes:sync` |
+| 回填社区问答段落 | 构建后 `pnpm db:ask-index:backfill`，由索引 Worker 执行 |
 | 回填搜索词 | `pnpm db:search-terms:backfill` |
 
 ## 快速选择

@@ -1,3 +1,4 @@
+import { AskIndexQueue } from '../search/ask/ask-index-queue';
 import { Injectable } from '@nestjs/common';
 import type { ClientSession } from 'mongoose';
 import { CommentsRepository } from '../comments/repositories/comments.repository';
@@ -17,6 +18,7 @@ export class WorkspaceRelationCleanupService {
     private readonly notificationRepository: NotificationRepository,
     private readonly featuredContentsService: FeaturedContentsService,
     private readonly interactionsService: InteractionsService,
+    private readonly askIndex: AskIndexQueue,
   ) {}
 
   async cleanupHiddenTarget(
@@ -30,6 +32,7 @@ export class WorkspaceRelationCleanupService {
     deletedNotifications: number;
     canceledFeaturedCount: number;
   }> {
+    await this.askIndex.remove(targetType, targetId, session);
     const [deletedFavorites, deletedHistoryEntries, deletedNotifications, canceledFeaturedCount] = await Promise.all([
       this.favoritesRepository.deleteManyByTarget(targetType, targetId, session),
       this.historyRepository.deleteManyByTarget(targetType, targetId, session),
@@ -58,6 +61,7 @@ export class WorkspaceRelationCleanupService {
     deletedNotifications: number;
     deletedFeaturedConfigs: number;
   }> {
+    await this.askIndex.remove(targetType, targetId, session);
     const [deletedComments, deletedFavorites, deletedHistoryEntries, deletedNotifications, deletedFeaturedConfigs] =
       await Promise.all([
         this.commentsRepository.deleteByTarget(targetType, targetId, session),

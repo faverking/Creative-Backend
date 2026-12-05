@@ -12,8 +12,8 @@ export class BooksRepository {
     private readonly bookChapterModel: Model<BookChapterDocument>,
   ) {}
 
-  createBookDetail(payload: Partial<BookDetail>): Promise<BookDetailDocument> {
-    return this.bookDetailModel.create(payload);
+  createBookDetail(payload: Partial<BookDetail>, session?: ClientSession): Promise<BookDetailDocument> {
+    return new this.bookDetailModel(payload).save({ session });
   }
 
   async listBookDetails(
@@ -43,8 +43,8 @@ export class BooksRepository {
     return this.bookDetailModel.findOneAndUpdate(filter, { $inc: { view_count: 1 } }, { new: true }).exec();
   }
 
-  updateBookDetailById(id: string, payload: Partial<BookDetail>): Promise<BookDetailDocument | null> {
-    return this.bookDetailModel.findByIdAndUpdate(id, payload, { new: true }).exec();
+  updateBookDetailById(id: string, payload: Partial<BookDetail>, session?: ClientSession): Promise<BookDetailDocument | null> {
+    return this.bookDetailModel.findByIdAndUpdate(id, payload, { new: true, session }).exec();
   }
 
   async deleteBookById(id: string, session?: ClientSession): Promise<void> {

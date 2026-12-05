@@ -26,7 +26,6 @@ pnpm test:e2e
 已有较多 `.spec.ts` 分布在模块旁，例如：
 
 - `admin`
-- `ai`
 - `books`
 - `comments`
 - `common/utils`
@@ -42,6 +41,12 @@ pnpm test:e2e
 - `topics`
 - `users`
 - `workspace`
+
+### 社区问答验收
+
+`pnpm test:e2e` 在临时 Mongo 副本集上验证发布入队、索引恢复、公开问答和 SSE。首次运行需要下载 MongoDB 测试二进制，也可通过 `MONGOMS_SYSTEM_BINARY` 使用已有的 mongod。设置 `ASK_TEST_NGINX` 为本机 nginx 可执行文件的绝对路径，可让同一套 HTTP 用例经过独立的本地代理。测试使用合成资料和供应商替身。
+
+合成标注集包含四类内容的 8 道召回题，覆盖准确名称、作者、简介和长正文末段。每道题都检查正确来源是否进入前八个不同目标。另有无依据拒答、同名追问、生成期间撤回、断流和主备切换用例。
 
 ## 补测试原则
 

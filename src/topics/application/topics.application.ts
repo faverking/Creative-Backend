@@ -1,3 +1,4 @@
+import { AskIndexQueue } from '../../search/ask/ask-index-queue';
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { ReviewStatus } from '../../common/enums/review-status.enum';
@@ -67,29 +68,32 @@ export class TopicsApplicationService {
     private readonly usersService: UsersService,
     private readonly favoritesService: FavoritesService,
     private readonly workspaceRelationCleanupService: WorkspaceRelationCleanupService,
+    private readonly askIndex: AskIndexQueue,
   ) {}
 
   async createTopic(dto: CreateTopicDto, operatorId: string, traceId?: string): Promise<unknown> {
     const imageMediaIds = normalizeMediaReferenceIds(dto.images ?? []);
     await this.mediaApplicationService.assertMediaIdsExist(imageMediaIds, 'image');
 
-    const created = await this.topicsRepository.create({
-      topic_id: dto.topicId,
-      type_id: dto.typeId,
-      title: dto.title,
-      images: imageMediaIds,
-      content: dto.content,
-      desc: dto.desc,
-      search_terms: buildKeywordSearchTerms(dto.title, dto.desc),
-      download_url: dto.downloadUrl,
-      feature_flags: this.normalizeFeatureFlags(dto.featureFlags),
-      user_id: new Types.ObjectId(operatorId),
-      view_count: 0,
-      reply_count: 0,
-      favor_count: 0,
-      review_status: ReviewStatus.APPROVED,
-      visibility: Visibility.PUBLIC,
-    });
+    const created = await this.askIndex.write(TargetType.TOPIC, (session) =>
+      this.topicsRepository.create({
+        topic_id: dto.topicId,
+        type_id: dto.typeId,
+        title: dto.title,
+        images: imageMediaIds,
+        content: dto.content,
+        desc: dto.desc,
+        search_terms: buildKeywordSearchTerms(dto.title, dto.desc),
+        download_url: dto.downloadUrl,
+        feature_flags: this.normalizeFeatureFlags(dto.featureFlags),
+        user_id: new Types.ObjectId(operatorId),
+        view_count: 0,
+        reply_count: 0,
+        favor_count: 0,
+        review_status: ReviewStatus.APPROVED,
+        visibility: Visibility.PUBLIC,
+      }, session),
+    );
 
     this.auditService.recordEventually({
       operatorId,
@@ -287,7 +291,9 @@ export class TopicsApplicationService {
         typeof dto.desc === 'string' ? dto.desc : topic.desc,
       );
 
-      const updated = await this.topicsRepository.updateById(id, payload);
+      const updated = await this.askIndex.write(TargetType.TOPIC, (session) =>
+        this.topicsRepository.updateById(id, payload, session),
+      );
       if (!updated) {
         throw new NotFoundException('Topic not found');
       }

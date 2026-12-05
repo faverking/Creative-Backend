@@ -1,3 +1,4 @@
+import { AskIndexModule } from '../search/ask/ask-index.module';
 import { Module } from '@nestjs/common';
 import { CommentsModule } from '../comments/comments.module';
 import { FavoritesModule } from '../favorites/favorites.module';
@@ -9,6 +10,7 @@ import { WorkspaceRelationCleanupService } from './workspace-relation-cleanup.se
 
 @Module({
   imports: [
+    AskIndexModule,
     CommentsModule,
     FavoritesModule,
     HistoryModule,

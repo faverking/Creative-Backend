@@ -93,9 +93,16 @@ jobs:
             pnpm install --prod --frozen-lockfile
 
             cp "$ENV_FILE" "$RELEASE_DIR/.env"
+            ASK_BACKFILL_PENDING="$SHARED_DIR/ask-index-backfill.pending"
+            if [ ! -f "$CURRENT_DIR/dist/src/search-index-worker.js" ]; then
+              touch "$ASK_BACKFILL_PENDING"
+            fi
             ln -sfn "$RELEASE_DIR" "$CURRENT_DIR"
 
             cd "$CURRENT_DIR"
+            if pm2 describe mononest-search-index >/dev/null 2>&1; then
+              pm2 delete mononest-search-index
+            fi
             if pm2 describe "$LEGACY_APP_NAME" >/dev/null 2>&1; then
               pm2 delete "$LEGACY_APP_NAME"
             fi
@@ -103,6 +110,7 @@ jobs:
               pm2 delete "$APP_NAME"
             fi
             pm2 start ecosystem.config.cjs --env production --update-env
+            pm2 pid mononest-search-index | grep -Eq '^[1-9][0-9]*$' || { echo "Index worker failed to start"; exit 1; }
 
             if ! pm2 describe pm2-logrotate >/dev/null 2>&1; then
               pm2 install pm2-logrotate
@@ -136,6 +144,11 @@ jobs:
 
               sleep 2
             done
+
+            if [ -f "$ASK_BACKFILL_PENDING" ]; then
+              NODE_ENV=production node dist/src/search-index-worker.js --backfill
+              rm -f "$ASK_BACKFILL_PENDING"
+            fi
 
             CURRENT_RELEASE="$(readlink -f "$CURRENT_DIR")"
             find "$APP_ROOT/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' \

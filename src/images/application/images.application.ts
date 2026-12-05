@@ -1,3 +1,4 @@
+import { AskIndexQueue } from '../../search/ask/ask-index-queue';
 import {
   BadRequestException,
   ForbiddenException,
@@ -81,6 +82,7 @@ export class ImagesApplicationService {
     private readonly usersService: UsersService,
     private readonly favoritesService: FavoritesService,
     private readonly workspaceRelationCleanupService: WorkspaceRelationCleanupService,
+    private readonly askIndex: AskIndexQueue,
   ) {}
 
   async createImagePackage(
@@ -92,22 +94,24 @@ export class ImagesApplicationService {
     const coverMediaId = extractMediaReferenceId(dto.cover) ?? imageMediaIds[0];
     await this.assertImageReferences(imageMediaIds, coverMediaId);
 
-    const created = await this.imagesRepository.create({
-      title: dto.title,
-      desc: dto.desc,
-      images: imageMediaIds,
-      search_terms: buildKeywordSearchTerms(dto.title, dto.desc),
-      total: imageMediaIds.length,
-      theme_id: (dto.themeId as 1 | 2 | 3 | 4) ?? 1,
-      user_id: new Types.ObjectId(operatorId),
-      view_count: 0,
-      favor_count: 0,
-      reply_count: 0,
-      cover: coverMediaId,
-      source: dto.source,
-      review_status: ReviewStatus.APPROVED,
-      visibility: Visibility.PUBLIC,
-    });
+    const created = await this.askIndex.write(TargetType.IMAGE, (session) =>
+      this.imagesRepository.create({
+        title: dto.title,
+        desc: dto.desc,
+        images: imageMediaIds,
+        search_terms: buildKeywordSearchTerms(dto.title, dto.desc),
+        total: imageMediaIds.length,
+        theme_id: (dto.themeId as 1 | 2 | 3 | 4) ?? 1,
+        user_id: new Types.ObjectId(operatorId),
+        view_count: 0,
+        favor_count: 0,
+        reply_count: 0,
+        cover: coverMediaId,
+        source: dto.source,
+        review_status: ReviewStatus.APPROVED,
+        visibility: Visibility.PUBLIC,
+      }, session),
+    );
 
     this.auditService.recordEventually({
       operatorId,
@@ -296,7 +300,9 @@ export class ImagesApplicationService {
 
       await this.assertImageReferences(normalizedImages, normalizedCover);
 
-      const updated = await this.imagesRepository.updateById(id, payload);
+      const updated = await this.askIndex.write(TargetType.IMAGE, (session) =>
+        this.imagesRepository.updateById(id, payload, session),
+      );
       if (!updated) {
         throw new NotFoundException('Image package not found');
       }

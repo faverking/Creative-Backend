@@ -13,7 +13,7 @@ MonoNest 后端生产部署由 GitHub Actions push `main` 自动触发。
 /www/env/backend/.env
 ```
 
-PM2 应用名：`mononest-api`。
+PM2 同一发布包运行 API `mononest-api` 和索引 Worker `mononest-search-index`。
 
 运行入口：
 
@@ -47,10 +47,12 @@ push main
 8. 服务器执行 `pnpm install --prod --frozen-lockfile`。
 9. 复制 `/www/env/backend/.env` 到 release。
 10. 切换 `/www/apps/backend/current`。
-11. 重启 PM2 `mononest-api`。
+11. 按当前 release 的 ecosystem 启动 API 和索引 Worker。
 12. 配置 `pm2-logrotate`。
 13. 健康检查 `GET /<API_PREFIX>/health`。
 14. 仅保留最近 5 个 release。
+
+问答默认开启。从无索引 Worker 的版本首次发布或重新升级时，健康检查通过后自动将已有公开内容排入索引队列。日常发布只处理增量任务。手动回填、查看进度和配置模型的步骤见[工程运行指南](../工程目录与运行指南.md#社区问答段落索引)。部署与回滚都先清理旧 Worker，再按目标 release 的 ecosystem 启动对应进程。回滚到单进程 release 时仅启动该 release 声明的 API。
 
 ## 回滚
 
@@ -102,8 +104,8 @@ GitHub Secrets：
 
 固定事实：
 
-- `name=mononest-api`
-- `script=dist/src/main.js`
+- API 为 `mononest-api`，入口 `dist/src/main.js`。
+- 索引 Worker 为 `mononest-search-index`，入口 `dist/src/search-index-worker.js`。
 - `exec_mode=fork`
 - `instances=1`
 - `max_memory_restart=512M`

@@ -246,6 +246,21 @@
 
 ## 5. Search
 
+### `POST /search/ask`
+
+访客用 `fetch` POST JSON 并读取 `text/event-stream`。默认前缀为 `/api/v1`。请求包含 `question`（去空白后 1–2000 字符）、可选的 `scope`（与全文搜索一致）和 `contextTargets`。追问时按上一轮卡片原顺序传最多八个 `{ targetType, targetId }`。每个客户端 IP 每 60 秒可发起 10 次提问。
+
+| SSE 事件 | 数据 |
+| --- | --- |
+| `progress` | `stage` 为 `searching` 或 `verifying` |
+| `answer` | 一段 `text` 和本段的 `citations`，按事件顺序展示 |
+| `result` | 最终 `answer`、`cards`、`citations`、`needsSelection`。用此结果确认整条消息，避免重复追加 |
+| `error` | 终止事件，带 `message` 和 `traceId` |
+
+卡片提供 `targetType`、字符串 `targetId`、`title` 和 `summary`。书籍有署名时附 `authorNames`，便于区分同名作品。引用的 `id` 对应短答中的编号，`field` 取 `title`、`author`、`summary` 或 `content`，`position` 是该字段规范化分段的序号（从 1 开始），`quote` 为核实的原文。多个可选资料可按卡片顺序追问“第二条呢”。证据不足时返回空卡片和简短说明。
+
+开流前的参数、限流和未开放错误沿用普通 HTTP 错误响应。开流后以 `result` 或 `error` 结束。取消 fetch 会中止上游模型调用。连接意外中断可重新提问，客户端以收到终态判断一次问答是否完成。
+
 ### `GET /search/featured`
 
 - 鉴权：公开

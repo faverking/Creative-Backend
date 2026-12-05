@@ -10,8 +10,8 @@ export class TopicsRepository {
     private readonly topicModel: Model<TopicDocument>,
   ) {}
 
-  create(payload: Partial<Topic>): Promise<TopicDocument> {
-    return this.topicModel.create(payload);
+  create(payload: Partial<Topic>, session?: ClientSession): Promise<TopicDocument> {
+    return new this.topicModel(payload).save({ session });
   }
 
   async list(
@@ -41,8 +41,8 @@ export class TopicsRepository {
     return this.topicModel.findOneAndUpdate(filter, { $inc: { view_count: 1 } }, { new: true }).exec();
   }
 
-  updateById(id: string, payload: Partial<Topic>): Promise<TopicDocument | null> {
-    return this.topicModel.findByIdAndUpdate(id, payload, { new: true }).exec();
+  updateById(id: string, payload: Partial<Topic>, session?: ClientSession): Promise<TopicDocument | null> {
+    return this.topicModel.findByIdAndUpdate(id, payload, { new: true, session }).exec();
   }
 
   async deleteById(id: string, session?: ClientSession): Promise<void> {

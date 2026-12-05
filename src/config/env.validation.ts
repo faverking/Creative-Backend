@@ -41,6 +41,13 @@ export const envValidationSchema = Joi.object({
   OAUTH_GOOGLE_CLIENT_SECRET: Joi.string().allow('').default(''),
   OAUTH_GOOGLE_REDIRECT_URI: Joi.string().uri().allow('').default(''),
 
+  ASK_ENABLED: Joi.boolean().default(true),
+  ASK_MODEL_CONCURRENCY: Joi.number().integer().min(1).max(32).default(4),
+  OPENAI_API_KEY: Joi.string().allow(''),
+  OPENAI_QA_MODEL: Joi.string().allow(''),
+  DEEPSEEK_API_KEY: Joi.string().allow(''),
+  DEEPSEEK_QA_MODEL: Joi.string().allow(''),
+
   THROTTLE_TTL: Joi.number().min(1).default(60),
   THROTTLE_LIMIT: Joi.number().min(1).default(60),
   REQUEST_BODY_LIMIT: Joi.string().default('1mb'),

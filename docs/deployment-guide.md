@@ -273,49 +273,7 @@ cp /www/env/backend/.env.production "$RELEASE_DIR/.env"
 
 ## 6. PM2 配置
 
-后端项目根目录需要有 PM2 配置，例如：
-
-```js
-module.exports = {
-  apps: [
-    {
-      name: 'mononest-api',
-      script: 'dist/src/main.js',
-      instances: 1,
-      exec_mode: 'fork',
-      env: {
-        NODE_ENV: 'production',
-      },
-    },
-  ],
-}
-```
-
-注意：实际 `script` 路径要和 NestJS 构建产物一致。
-
-如果构建产物是：
-
-```text
-dist/main.js
-```
-
-则写：
-
-```js
-script: 'dist/main.js'
-```
-
-如果构建产物是：
-
-```text
-dist/src/main.js
-```
-
-则写：
-
-```js
-script: 'dist/src/main.js'
-```
+使用目标 release 自带的 `ecosystem.config.cjs`。当前版本声明两个进程，`mononest-api` 提供 HTTP 服务，`mononest-search-index` 消费问答索引任务。两者各运行一个 fork 实例。[发布流程](workflows/deploy.md)
 
 常用命令：
 
@@ -981,6 +939,7 @@ fi
 ln -sfn "$RELEASE_DIR" "$CURRENT_DIR"
 
 cd "$CURRENT_DIR"
+pm2 delete mononest-search-index || true
 pm2 delete mononest-api || true
 pm2 start ecosystem.config.cjs --env production --update-env
 pm2 save

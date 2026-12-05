@@ -10,8 +10,8 @@ export class ArticlesRepository {
     private readonly articleModel: Model<ArticleDocument>,
   ) {}
 
-  create(payload: Partial<Article>): Promise<ArticleDocument> {
-    return this.articleModel.create(payload);
+  create(payload: Partial<Article>, session?: ClientSession): Promise<ArticleDocument> {
+    return new this.articleModel(payload).save({ session });
   }
 
   async list(
@@ -41,8 +41,8 @@ export class ArticlesRepository {
     return this.articleModel.findOneAndUpdate(filter, { $inc: { view_count: 1 } }, { new: true }).exec();
   }
 
-  updateById(id: string, payload: Partial<Article>): Promise<ArticleDocument | null> {
-    return this.articleModel.findByIdAndUpdate(id, payload, { new: true }).exec();
+  updateById(id: string, payload: Partial<Article>, session?: ClientSession): Promise<ArticleDocument | null> {
+    return this.articleModel.findByIdAndUpdate(id, payload, { new: true, session }).exec();
   }
 
   softDeleteById(id: string, deletedAt: Date, session?: ClientSession): Promise<ArticleDocument | null> {

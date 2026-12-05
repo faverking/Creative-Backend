@@ -1,3 +1,4 @@
+import { AskIndexQueue } from '../search/ask/ask-index-queue';
 import {
   BadRequestException,
   ForbiddenException,
@@ -62,6 +63,7 @@ export class ArticlesService {
     private readonly usersService: UsersService,
     private readonly favoritesService: FavoritesService,
     private readonly workspaceRelationCleanupService: WorkspaceRelationCleanupService,
+    private readonly askIndex: AskIndexQueue,
   ) {}
 
   async create(userId: string, dto: CreateArticleDto) {
@@ -69,21 +71,23 @@ export class ArticlesService {
     await this.mediaApplicationService.assertMediaIdsExist(imageMediaIds, 'image');
 
     const userObjectId = new Types.ObjectId(userId);
-    const article = await this.articlesRepository.create({
-      title: dto.title,
-      desc: dto.desc,
-      content: dto.content,
-      images: imageMediaIds,
-      theme_id: dto.themeId,
-      search_terms: buildKeywordSearchTerms(dto.title, dto.desc),
-      user_id: userObjectId,
-      status: dto.status ?? ContentStatus.PUBLISHED,
-      review_status: ReviewStatus.APPROVED,
-      visibility: Visibility.PUBLIC,
-      view_count: 0,
-      favor_count: 0,
-      reply_count: 0,
-    });
+    const article = await this.askIndex.write(TargetType.ARTICLE, (session) =>
+      this.articlesRepository.create({
+        title: dto.title,
+        desc: dto.desc,
+        content: dto.content,
+        images: imageMediaIds,
+        theme_id: dto.themeId,
+        search_terms: buildKeywordSearchTerms(dto.title, dto.desc),
+        user_id: userObjectId,
+        status: dto.status ?? ContentStatus.PUBLISHED,
+        review_status: ReviewStatus.APPROVED,
+        visibility: Visibility.PUBLIC,
+        view_count: 0,
+        favor_count: 0,
+        reply_count: 0,
+      }, session),
+    );
 
     return this.toEditableDetail(
       article,
@@ -233,7 +237,9 @@ export class ArticlesService {
         typeof dto.desc === 'string' ? dto.desc : article.desc,
       );
 
-      const updated = await this.articlesRepository.updateById(id, payload);
+      const updated = await this.askIndex.write(TargetType.ARTICLE, (session) =>
+        this.articlesRepository.updateById(id, payload, session),
+      );
       if (!updated) {
         throw new NotFoundException('Article not found');
       }

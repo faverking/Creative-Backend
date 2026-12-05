@@ -1,11 +1,11 @@
 ﻿import { Module } from '@nestjs/common';
-import { MongooseModule } from '@nestjs/mongoose';
-import { Article, ArticleSchema } from '../articles/schemas/article.schema';
-import { BookDetail, BookDetailSchema } from '../books/schemas/book.schema';
+import { AskIndexModule } from './ask/ask-index.module';
+import { AskReaderRepository } from './ask/ask-reader.repository';
+import { AskService } from './ask/ask.service';
+import { AskModelService } from './ask/ask-model.service';
+import { WorkspaceModule } from '../workspace/workspace.module';
 import { FeaturedContentsModule } from '../featured-contents/featured-contents.module';
-import { ImagePackage, ImagePackageSchema } from '../images/schemas/image.schema';
 import { MediaModule } from '../media/media.module';
-import { Topic, TopicSchema } from '../topics/schemas/topic.schema';
 import { UsersModule } from '../users/users.module';
 import { SearchContentPresenter } from './search-content.presenter';
 import { SearchController } from './search.controller';
@@ -17,30 +17,17 @@ import { SearchService } from './search.service';
 
 @Module({
   imports: [
+    AskIndexModule,
+    WorkspaceModule,
     MediaModule,
     UsersModule,
     FeaturedContentsModule,
-    MongooseModule.forFeature([
-      {
-        name: Article.name,
-        schema: ArticleSchema,
-      },
-      {
-        name: BookDetail.name,
-        schema: BookDetailSchema,
-      },
-      {
-        name: Topic.name,
-        schema: TopicSchema,
-      },
-      {
-        name: ImagePackage.name,
-        schema: ImagePackageSchema,
-      },
-    ]),
   ],
   controllers: [SearchController],
   providers: [
+    AskReaderRepository,
+    AskService,
+    AskModelService,
     SearchService,
     SearchRepository,
     SearchQueryService,
@@ -48,6 +35,6 @@ import { SearchService } from './search.service';
     SearchRelatedService,
     SearchContentPresenter,
   ],
-  exports: [SearchService],
+  exports: [SearchService, AskIndexModule],
 })
 export class SearchModule {}

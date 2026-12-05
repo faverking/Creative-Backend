@@ -68,6 +68,7 @@ describe('TopicsApplicationService', () => {
       usersService as never,
       favoritesService as never,
       workspaceRelationCleanupService as never,
+      {} as never,
     );
 
     const result = (await service.listTopics({}, undefined)) as {
@@ -112,6 +113,7 @@ describe('TopicsApplicationService', () => {
       usersService as never,
       favoritesService as never,
       workspaceRelationCleanupService as never,
+      {} as never,
     );
 
     favoritesService.isFavorited.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
@@ -151,6 +153,7 @@ describe('TopicsApplicationService', () => {
       usersService as never,
       favoritesService as never,
       workspaceRelationCleanupService as never,
+      {} as never,
     );
 
     await service.listTopics({ featureFlags: [1, 3, 5] });
