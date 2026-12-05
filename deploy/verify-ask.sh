@@ -35,70 +35,6 @@ function compareFile(source, file) {
     file, route: modelRoute(agent) };
 }
 
-// Look for project markers only. Open .env files only after identifying AgentBench.
-function locateAgentBench() {
-  const home = require('node:os').homedir();
-  const roots = new Set(['/', '/root', home, '/www', '/www/apps', '/www/env', '/www/wwwroot', '/opt', '/srv', '/data']);
-  const parents = new Map([...roots].map(dir => [dir, dir === '/' ? 0 : 2]));
-  const projectName = /^(?:agent[-_. ]?bench|community[-_. ]?(?:agent|backend))(?:[-_. ](?:api|backend|prod|deploy))?$/i;
-  const collection = /^(?:apps|code|codes|data|deploy|projects|repos|services|workspace|workspaces|wwwroot)$/i;
-  const skip = /^(?:\.|node_modules$|releases$|logs?$|backups?$|uploads?$|media$|cache$|docker$|containerd$|mongodb$|postgres$|mysql$|redis$)/i;
-  const layout = /^(?:apps|backend|current|data|deploy|env|home|opt|root|shared|srv|www|wwwroot|\.env|\.env\.production|package\.json|(?:docker-)?compose\.ya?ml)$/i;
-  const projects = new Set();
-  const relatedEntries = new Set();
-  const files = new Set();
-  const directoryAccess = {};
-  const layoutEntries = {};
-  const maxDirectories = 400;
-  let inspected = 0;
-
-  function hasPackage(dir, names) {
-    const manifest = path.join(dir, 'package.json');
-    try {
-      const stat = fs.statSync(manifest);
-      return stat.isFile() && !(stat.size > 256 * 1024) && names.includes(JSON.parse(fs.readFileSync(manifest, 'utf8')).name);
-    } catch { return false; }
-  }
-
-  for (const [parent, depth] of parents) {
-    if (inspected >= maxDirectories) break;
-    inspected++;
-    let entries;
-    try { entries = fs.readdirSync(parent, { withFileTypes: true }); }
-    catch (error) {
-      if (roots.has(parent)) directoryAccess[parent] = error.code === 'EACCES' ? 'denied' : error.code === 'ENOENT' ? 'absent' : 'unavailable';
-      continue;
-    }
-    if (roots.has(parent)) {
-      directoryAccess[parent] = 'readable';
-      layoutEntries[parent] = entries.map(entry => entry.name).filter(name => layout.test(name)).sort();
-    }
-    for (const entry of entries) {
-      const dir = path.join(parent, entry.name);
-      if (/^[\w .-]{1,64}$/.test(entry.name) && /agent[-_. ]?bench|community[-_. ]?(?:backend|agent)/i.test(entry.name)) relatedEntries.add(dir);
-      if (entry.isFile() && /^(?:agent[-_.]?bench\.env|\.env\.agent[-_.]?bench)$/i.test(entry.name)) {
-        files.add(dir);
-        continue;
-      }
-      if ((!entry.isDirectory() && !entry.isSymbolicLink()) || skip.test(entry.name)) continue;
-      if (parent === '/' && collection.test(entry.name) && !parents.has(dir)) parents.set(dir, 2);
-      if (depth && (entry.isDirectory() || entry.name === 'current') && !parents.has(dir) && parents.size < maxDirectories) {
-        parents.set(dir, depth - 1);
-      }
-      if (!projectName.test(entry.name) && !hasPackage(dir, ['community-agent', '@community/backend']) &&
-          !hasPackage(path.join(dir, 'apps/community-backend'), ['@community/backend'])) continue;
-      projects.add(dir);
-      for (const suffix of ['apps/community-backend/.env', 'apps/community-backend/.env.production', '.env', '.env.production', 'shared/.env']) {
-        const file = path.join(dir, suffix);
-        try { if (fs.statSync(file).isFile()) files.add(fs.realpathSync(file)); }
-        catch (error) { if (error.code === 'EACCES') directoryAccess[dir] = 'denied'; }
-      }
-    }
-  }
-  return { directoryAccess, layoutEntries, relatedEntries: [...relatedEntries], projects: [...projects], files: [...files],
-    inspected, atLimit: parents.size >= maxDirectories };
-}
-
 function compareAgentBench(source, file) {
   if (file) return compareFile(source, file);
   const containers = spawnSync('docker', ['ps', '-q',
@@ -106,13 +42,13 @@ function compareAgentBench(source, file) {
     '--filter', 'label=com.docker.compose.service=api'], { encoding: 'utf8' });
   const ids = containers.status === 0 ? containers.stdout.trim().split(/\s+/).filter(Boolean) : [];
   if (!ids.length) {
-    const directories = locateAgentBench();
-    report('agentbench_directories', directories);
-    const { files } = directories;
+    const roots = ['/www/apps', '/opt', '/srv', '/www/wwwroot'];
+    const candidates = roots.flatMap(root => ['AgentBench', 'agentbench'].map(name =>
+      path.join(root, name, 'apps/community-backend/.env')));
+    candidates.push('/www/env/agentbench/.env');
+    const files = candidates.filter(file => fs.existsSync(file));
     if (files.length === 1) return compareFile(source, files[0]);
-    if (files.length > 1) return { source: 'multiple-env-files', candidates: files.map(file => compareFile(source, file)) };
-    const docker = containers.error?.code === 'ENOENT' ? 'cli-absent' : containers.status === 0 ? 'available' : 'unavailable';
-    return { source: containers.status === 0 ? 'no-api-container' : 'docker-unavailable', docker, candidateFiles: files.length };
+    return { source: containers.status === 0 ? 'no-api-container' : 'docker-unavailable', candidateFiles: files.length };
   }
   if (ids.length > 1) return { source: 'multiple-api-containers' };
 
