@@ -1,0 +1,122 @@
+#!/bin/sh
+set -eu
+cd /www/apps/backend/current
+
+node - "$@" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHmac, randomBytes, randomUUID } = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const { createRequire } = require('node:module');
+const { parse } = createRequire(require.resolve('@nestjs/config'))('dotenv');
+
+const readEnv = file => parse(fs.readFileSync(file));
+const report = (name, data) => console.log(name, JSON.stringify(data));
+const fields = ['OPENAI_API_KEY', 'OPENAI_QA_MODEL'];
+const value = (env, name) => (env[name] || '').trim();
+
+function compareFile(source, file) {
+  const agent = readEnv(file);
+  return compare('env-file', fields.map(name => value(source, name)), fields.map(name => value(agent, name)));
+}
+
+function compareAgentBench(source, file) {
+  if (file) return compareFile(source, file);
+  const containers = spawnSync('docker', ['ps', '-q',
+    '--filter', 'label=com.docker.compose.project=community-agent',
+    '--filter', 'label=com.docker.compose.service=api'], { encoding: 'utf8' });
+  const ids = containers.status === 0 ? containers.stdout.trim().split(/\s+/).filter(Boolean) : [];
+  if (!ids.length) {
+    const roots = ['/www/apps', '/opt', '/srv', '/www/wwwroot'];
+    const candidates = roots.flatMap(root => ['AgentBench', 'agentbench'].map(name =>
+      path.join(root, name, 'apps/community-backend/.env')));
+    candidates.push('/www/env/agentbench/.env');
+    const files = candidates.filter(file => fs.existsSync(file));
+    if (files.length === 1) return compareFile(source, files[0]);
+    return { source: containers.status === 0 ? 'no-api-container' : 'docker-unavailable', candidateFiles: files.length };
+  }
+  if (ids.length > 1) return { source: 'multiple-api-containers' };
+
+  // Compare one-time digests on this host. The container never emits the credential.
+  const nonce = randomBytes(32).toString('hex');
+  const digest = text => text ? createHmac('sha256', nonce).update(text).digest('hex') : '';
+  const probe = [
+    'const {createHmac} = require("node:crypto");',
+    'const [salt, ...names] = process.argv.slice(1);',
+    'console.log(JSON.stringify(names.map(name => {',
+    '  const text = (process.env[name] || "").trim();',
+    '  return text ? createHmac("sha256", salt).update(text).digest("hex") : "";',
+    '})));',
+  ].join('\n');
+  const child = spawnSync('docker', ['exec', ids[0], 'node', '-e', probe, nonce, ...fields], { encoding: 'utf8' });
+  if (child.status !== 0) return { source: 'api-container-unreadable' };
+  return compare('community-agent/api', fields.map(name => digest(value(source, name))), JSON.parse(child.stdout));
+}
+
+function compare(label, left, right) {
+  const result = { source: label };
+  fields.forEach((name, i) => {
+    result[name] = { configured: Boolean(right[i]), matches: left[i] && right[i] ? left[i] === right[i] : null };
+  });
+  return result;
+}
+
+async function main() {
+  const sourceFile = '/www/env/backend/.env';
+  const source = readEnv(sourceFile);
+  const release = readEnv('.env');
+  for (const name of [...fields, 'DEEPSEEK_API_KEY', 'DEEPSEEK_QA_MODEL']) {
+    const a = value(source, name);
+    const b = value(release, name);
+    report('ask_env', { name, source: Boolean(a), release: Boolean(b), matches: a && b ? a === b : null });
+  }
+  const { envValidationSchema } = require('./dist/src/config/env.validation');
+  const { value: config, error } = envValidationSchema.validate(release, { allowUnknown: true });
+  if (error) throw new Error('invalid release configuration');
+  const mediaPath = path.resolve(config.MEDIA_STORAGE_ROOT);
+  const fromRelease = fs.existsSync(mediaPath) ? path.relative('/www/apps/backend/releases', fs.realpathSync(mediaPath)) : null;
+  report('backend_env', {
+    production: config.NODE_ENV === 'production', port: config.PORT, standardPrefix: config.API_PREFIX === 'api/v1',
+    mongoConfigured: Boolean(value(release, 'MONGO_URI')), transactions: config.MONGO_REQUIRE_TRANSACTIONS,
+    syncIndexes: config.MONGO_SYNC_INDEXES_ON_BOOT, redis: config.REDIS_ENABLED, oauth: config.AUTH_ENABLE_OAUTH,
+    corsOriginCount: (config.CORS_ORIGINS || '').split(',').filter(origin => origin.trim()).length,
+    jwtPair: Boolean(config.JWT_ACCESS_SECRET && config.JWT_REFRESH_SECRET && config.JWT_ACCESS_SECRET !== config.JWT_REFRESH_SECRET),
+    mediaOutsideReleases: fromRelease === null ? null : fromRelease.startsWith('..' + path.sep) || fromRelease === '..',
+    askEnabled: config.ASK_ENABLED, modelConcurrency: config.ASK_MODEL_CONCURRENCY,
+  });
+  report('agentbench_compare', compareAgentBench(source, process.argv[2]));
+  if (!config.ASK_ENABLED) return;
+
+  const traceId = 'ask-check-' + randomUUID();
+  const prefix = config.API_PREFIX.replace(/^\/+|\/+$/g, '');
+  const url = new URL('http://127.0.0.1:' + config.PORT);
+  url.pathname = '/' + [prefix, 'search/ask'].filter(Boolean).join('/');
+  const response = await fetch(url, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
+    headers: { 'content-type': 'application/json', 'x-trace-id': traceId },
+    body: JSON.stringify({ question: '站内公开资料提到了哪些 Steam 游戏热度变化？' }),
+  });
+  const stream = await response.text();
+  report('ask_probe', { traceId, http: response.status, result: /^event:\s*result\s*$/m.test(stream) });
+  const logs = spawnSync('pm2', ['logs', 'mononest-api', '--nostream', '--raw', '--lines', '300'], {
+    encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout: 12000,
+  });
+  if (logs.status !== 0) throw new Error('pm2 log unavailable');
+  const plain = logs.stdout.replace(/\x1b\[[0-9;]*m/g, '');
+  const record = (plain.match(/\{[^{}]{0,4000}\}/g) || []).find(entry =>
+    entry.includes(traceId) && /["']?event["']?\s*:\s*["']search_ask["']/.test(entry));
+  if (!record) throw new Error('trace unavailable');
+  const counts = {};
+  for (const name of ['candidates', 'openai', 'deepseek', 'inputTokens', 'outputTokens']) {
+    const match = record.match(new RegExp(`["']?${name}["']?\\s*:\\s*(\\d+)`));
+    if (!match) throw new Error('missing usage counters');
+    counts[name] = Number(match[1]);
+  }
+  report('ask_usage', { traceId, ...counts });
+}
+
+main().catch(() => {
+  console.error('ask_check_incomplete: see the last completed check; raw config and process logs are withheld');
+  process.exitCode = 1;
+});
+NODE

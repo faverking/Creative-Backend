@@ -162,3 +162,13 @@ jobs:
                 done
 
             echo "Backend deployed: $APP_NAME $RELEASE_ID"
+
+      - name: Verify production visitor Q&A over SSH
+        if: contains(github.event.head_commit.message, '[verify-ask]')
+        uses: appleboy/ssh-action@v1.2.5
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          script_path: deploy/verify-ask.sh
