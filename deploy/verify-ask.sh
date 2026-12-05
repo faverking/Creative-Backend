@@ -61,6 +61,36 @@ function compare(label, left, right) {
   return result;
 }
 
+async function probeMissingModel(key) {
+  const model = 'gpt-6.2-sol'; // Example Q&A model in AgentBench's community-backend.
+  let response;
+  try {
+    response = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+      headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model, messages: [{ role: 'user', content: 'Return a JSON object with ok set to true.' }],
+        response_format: { type: 'json_object' }, max_completion_tokens: 256,
+      }),
+    });
+    const body = await response.json().catch(() => ({}));
+    const errorCodes = ['model_not_found', 'invalid_api_key', 'insufficient_quota', 'rate_limit_exceeded',
+      'unsupported_country_region_territory', 'permission_denied', 'invalid_request_error'];
+    const errorCode = errorCodes.find(code => code === body.error?.code || code === body.error?.type);
+    let validJson = false;
+    try { validJson = JSON.parse(body.choices?.[0]?.message?.content)?.ok === true; } catch { /* No usable completion. */ }
+    report('openai_model_probe', {
+      model, http: response.status, validJson, error: errorCode || (response.ok ? null : 'upstream-error'),
+      inputTokens: Number(body.usage?.prompt_tokens) || 0, outputTokens: Number(body.usage?.completion_tokens) || 0,
+    });
+  } catch (error) {
+    const cause = error.cause?.code;
+    const codes = ['ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'ECONNRESET', 'UND_ERR_CONNECT_TIMEOUT'];
+    report('openai_model_probe', { model, http: response?.status || null, validJson: false,
+      error: codes.includes(cause) ? cause : error.name === 'TimeoutError' ? 'timeout' : 'unreachable' });
+  }
+}
+
 async function main() {
   const sourceFile = '/www/env/backend/.env';
   const source = readEnv(sourceFile);
@@ -113,6 +143,9 @@ async function main() {
     counts[name] = Number(match[1]);
   }
   report('ask_usage', { traceId, ...counts });
+  if (value(release, 'OPENAI_API_KEY') && !value(release, 'OPENAI_QA_MODEL')) {
+    await probeMissingModel(value(release, 'OPENAI_API_KEY'));
+  }
 }
 
 main().catch(() => {
