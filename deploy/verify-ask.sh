@@ -61,6 +61,27 @@ function compare(label, left, right) {
   return result;
 }
 
+function checkOpenAITransport() {
+  return new Promise(resolve => {
+    const host = 'api.openai.com';
+    const state = { dnsResolved: false, tcpConnected: false, tlsVerified: false };
+    const socket = require('node:tls').connect({ host, port: 443, servername: host });
+    const timer = setTimeout(finish, 5000);
+    function finish() {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(state);
+    }
+    socket.on('lookup', (error, address) => { if (!error && address) state.dnsResolved = true; });
+    socket.once('connect', () => { state.tcpConnected = true; });
+    socket.once('secureConnect', () => {
+      state.tlsVerified = socket.authorized;
+      finish();
+    });
+    socket.once('error', finish);
+  });
+}
+
 async function probeMissingModel(key) {
   const model = 'gpt-6.2-sol'; // Example Q&A model in AgentBench's community-backend.
   let response;
@@ -88,6 +109,7 @@ async function probeMissingModel(key) {
     const codes = ['ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'ECONNRESET', 'UND_ERR_CONNECT_TIMEOUT'];
     report('openai_model_probe', { model, http: response?.status || null, validJson: false,
       error: codes.includes(cause) ? cause : error.name === 'TimeoutError' ? 'timeout' : 'unreachable' });
+    if (!response) report('openai_transport_probe', await checkOpenAITransport());
   }
 }
 
